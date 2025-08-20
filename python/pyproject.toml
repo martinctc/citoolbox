@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=45", "wheel", "setuptools_scm[toml]>=6.2"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "citoolbox"
+version = "0.1.0"
+description = "Causal Inference Toolbox for Panel/Longitudinal Data Analysis"
+readme = "README.md"
+license = {file = "LICENSE"}
+authors = [
+    {name = "Martin Chan", email = "martinchan53@gmail.com"}
+]
+maintainers = [
+    {name = "Martin Chan", email = "martinchan53@gmail.com"}
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
+requires-python = ">=3.8"
+dependencies = [
+    "numpy>=1.19.0",
+    "pandas>=1.3.0",
+    "scipy>=1.7.0",
+    "scikit-learn>=1.0.0",
+    "matplotlib>=3.3.0",
+    "seaborn>=0.11.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=6.0",
+    "pytest-cov",
+    "black",
+    "flake8",
+    "mypy",
+]
+docs = [
+    "sphinx",
+    "sphinx-rtd-theme",
+    "nbsphinx",
+]
+
+[project.urls]
+Homepage = "https://github.com/martinctc/citoolbox"
+Documentation = "https://github.com/martinctc/citoolbox/tree/main/python/docs"
+Repository = "https://github.com/martinctc/citoolbox"
+Issues = "https://github.com/martinctc/citoolbox/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["citoolbox*"]
+
+[tool.black]
+line-length = 88
+target-version = ['py38']
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"
+python_functions = "test_*"
+addopts = "-v --tb=short"

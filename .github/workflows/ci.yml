@@ -1,0 +1,118 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-python:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: [3.8, 3.9, '3.10', 3.11]
+
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v3
+      with:
+        python-version: ${{ matrix.python-version }}
+        
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e ./python[dev]
+        
+    - name: Lint with flake8
+      run: |
+        cd python
+        flake8 citoolbox --count --select=E9,F63,F7,F82 --show-source --statistics
+        flake8 citoolbox --count --exit-zero --max-complexity=10 --max-line-length=88 --statistics
+        
+    - name: Format check with black
+      run: |
+        cd python
+        black --check citoolbox/
+        
+    - name: Test with pytest
+      run: |
+        cd python
+        pytest tests/ --cov=citoolbox --cov-report=xml
+        
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v3
+      with:
+        file: ./python/coverage.xml
+        flags: python
+        name: codecov-python
+
+  test-r:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up R
+      uses: r-lib/actions/setup-r@v2
+      with:
+        r-version: 'release'
+        
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libcurl4-openssl-dev libxml2-dev libssl-dev
+        
+    - name: Install R dependencies
+      run: |
+        install.packages(c("devtools", "testthat", "knitr", "rmarkdown"))
+        devtools::install_deps("./R", dependencies = TRUE)
+      shell: Rscript {0}
+      
+    - name: Check R package
+      run: |
+        devtools::check("./R", error_on = "warning")
+      shell: Rscript {0}
+      
+    - name: Test R package
+      run: |
+        devtools::test("./R")
+      shell: Rscript {0}
+
+  build-docs:
+    runs-on: ubuntu-latest
+    needs: [test-python, test-r]
+    if: github.ref == 'refs/heads/main'
+    
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Set up Python
+      uses: actions/setup-python@v3
+      with:
+        python-version: 3.9
+        
+    - name: Install documentation dependencies
+      run: |
+        pip install -e ./python[docs]
+        pip install jupyter nbconvert
+        
+    - name: Execute notebooks (optional)
+      run: |
+        cd python/notebooks
+        # jupyter nbconvert --to notebook --execute citoolbox_walkthrough.ipynb --inplace
+        # Uncomment above line when package is fully functional
+        
+    - name: Build Sphinx documentation
+      run: |
+        cd python/docs
+        sphinx-build -b html source build/html
+        
+    - name: Deploy to GitHub Pages
+      uses: peaceiris/actions-gh-pages@v3
+      with:
+        github_token: ${{ secrets.GITHUB_TOKEN }}
+        publish_dir: ./python/docs/build/html
+        destination_dir: docs

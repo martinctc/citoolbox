@@ -1,0 +1,582 @@
+---
+title: "CIToolbox: A Comprehensive Guide to Causal Inference with Panel Data"
+author: "Martin Chan"
+date: "`r Sys.Date()`"
+output: 
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+vignette: >
+  %\VignetteIndexEntry{CIToolbox: A Comprehensive Guide to Causal Inference with Panel Data}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 7,
+  fig.height = 5,
+  warning = FALSE,
+  message = FALSE
+)
+```
+
+# Introduction
+
+The CIToolbox package provides a comprehensive suite of tools for conducting causal inference analysis on panel and longitudinal datasets. This vignette walks through the major functions available in the package, demonstrating their usage with realistic simulated data.
+
+## Key Features
+
+- **Linear Double Machine Learning (DML)**: Robust treatment effect estimation with machine learning
+- **Causal Forest**: Individual treatment effect estimation and heterogeneity analysis
+- **Event Study Difference-in-Differences**: Dynamic treatment effects with staggered adoption
+- **Covariate Balance Assessment**: Pre-treatment balance checking and diagnostics
+- **Data Exploration**: Comprehensive exploratory data analysis tools
+- **Sample Data Generation**: Realistic panel data simulation for testing and learning
+
+# Getting Started
+
+## Installation and Setup
+
+```{r load-package, eval=FALSE}
+# Install from GitHub (development version)
+devtools::install_github("martinctc/citoolbox", subdir = "R")
+
+# Load the package
+library(citoolbox)
+```
+
+```{r load-for-vignette, echo=FALSE}
+# For vignette purposes, we'll load the functions directly
+library(citoolbox)
+```
+
+## Sample Data Overview
+
+We'll start by generating and exploring a sample dataset that demonstrates typical panel data structure suitable for causal inference analysis.
+
+```{r generate-data}
+# Generate sample panel data
+set.seed(42)
+sample_data <- generate_sample_data(
+  n_persons = 500,          # 500 individuals
+  n_periods = 8,            # 8 time periods 
+  treatment_prob = 0.3,     # 30% treatment probability
+  period_type = "quarterly", # Quarterly observations
+  start_date = "2020-01-01"
+)
+
+# Examine the data structure
+str(sample_data)
+head(sample_data, 10)
+```
+
+```{r data-summary}
+# Basic summary statistics
+cat("Panel Structure:\n")
+cat("- Number of individuals:", length(unique(sample_data$PersonId)), "\n")
+cat("- Number of time periods:", length(unique(sample_data$Date)), "\n") 
+cat("- Total observations:", nrow(sample_data), "\n")
+cat("- Treatment rate:", round(mean(sample_data$Treatment) * 100, 1), "%\n")
+
+# Treatment timing
+treatment_starts <- aggregate(TimePeriod ~ PersonId, 
+                            data = sample_data[sample_data$Treatment == 1, ], 
+                            FUN = min)
+if(nrow(treatment_starts) > 0) {
+  cat("- Treatment adoption periods:", min(treatment_starts$TimePeriod), 
+      "to", max(treatment_starts$TimePeriod), "\n")
+}
+```
+
+# Data Exploration and Descriptive Analysis
+
+Before conducting causal inference, it's crucial to understand your data structure and patterns.
+
+## Comprehensive Data Exploration
+
+```{r explore-data}
+# Explore data with grouping by treatment status
+explore_result <- explore_data(
+  data = sample_data,
+  group_by = "Treatment",
+  return_type = "all"
+)
+
+# Display summary statistics
+print(explore_result)
+```
+
+## Treatment Assignment Patterns
+
+```{r treatment-patterns}
+# Examine treatment assignment over time
+treatment_by_period <- aggregate(Treatment ~ TimePeriod, 
+                               data = sample_data, FUN = mean)
+
+plot(treatment_by_period$TimePeriod, treatment_by_period$Treatment,
+     type = "b", pch = 16,
+     xlab = "Time Period", ylab = "Treatment Rate",
+     main = "Treatment Adoption Over Time",
+     ylim = c(0, max(treatment_by_period$Treatment) * 1.1))
+grid()
+```
+
+```{r outcome-trends}
+# Examine outcome trends by treatment group
+outcome_trends <- aggregate(Outcome ~ TimePeriod + Treatment, 
+                          data = sample_data, FUN = mean)
+
+# Plot trends
+plot(outcome_trends$TimePeriod[outcome_trends$Treatment == 0], 
+     outcome_trends$Outcome[outcome_trends$Treatment == 0],
+     type = "b", col = "red", pch = 16,
+     xlab = "Time Period", ylab = "Mean Outcome",
+     main = "Outcome Trends by Treatment Status",
+     ylim = range(outcome_trends$Outcome))
+lines(outcome_trends$TimePeriod[outcome_trends$Treatment == 1], 
+      outcome_trends$Outcome[outcome_trends$Treatment == 1],
+      type = "b", col = "blue", pch = 17)
+legend("topleft", legend = c("Control", "Treated"), 
+       col = c("red", "blue"), pch = c(16, 17), lty = 1)
+grid()
+```
+
+# Covariate Balance Assessment
+
+Before estimating treatment effects, we should assess the balance of covariates between treated and control groups.
+
+```{r covariate-balance}
+# Define confounding variables
+confounders <- c("Age", "Gender", "Education", "Income", "HealthStatus", 
+                "Employed", "Region")
+
+# Check covariate balance
+balance_result <- check_covariate_balance(
+  data = sample_data,
+  treatment = "Treatment",
+  confounders = confounders,
+  return_type = "all"
+)
+
+# Display balance results
+print(balance_result)
+```
+
+```{r balance-summary}
+# Extract balance summary for interpretation
+if(is.list(balance_result)) {
+  balance_summary <- balance_result$summary
+  
+  cat("Covariate Balance Assessment:\n")
+  cat("Variables with |SMD| > 0.1 (potential imbalance):\n")
+  
+  imbalanced_vars <- balance_summary[abs(balance_summary$SMD) > 0.1, ]
+  if(nrow(imbalanced_vars) > 0) {
+    print(imbalanced_vars[, c("Variable", "SMD", "P_Value")])
+  } else {
+    cat("All variables are reasonably balanced.\n")
+  }
+}
+```
+
+# Linear Double Machine Learning (DML)
+
+DML provides robust treatment effect estimation by using machine learning methods to control for confounding while maintaining valid statistical inference.
+
+```{r linear-dml}
+# Run Linear DML analysis
+dml_result <- run_linear_dml(
+  data = sample_data,
+  treatment = "Treatment", 
+  outcome = "Outcome",
+  confounders = confounders,
+  return_type = "all"
+)
+
+# Display results
+print(dml_result)
+summary(dml_result)
+```
+
+```{r dml-interpretation}
+# Extract key results for interpretation
+if(is.list(dml_result)) {
+  ate_estimate <- dml_result$model$ate
+  se_estimate <- dml_result$model$se
+  ci_lower <- dml_result$model$ci_lower
+  ci_upper <- dml_result$model$ci_upper
+  
+  cat("Linear DML Results:\n")
+  cat("Average Treatment Effect (ATE):", round(ate_estimate, 3), "\n")
+  cat("Standard Error:", round(se_estimate, 3), "\n")
+  cat("95% Confidence Interval: [", round(ci_lower, 3), ",", round(ci_upper, 3), "]\n")
+  
+  # Statistical significance
+  if(ci_lower > 0) {
+    cat("Result: Statistically significant positive effect\n")
+  } else if(ci_upper < 0) {
+    cat("Result: Statistically significant negative effect\n") 
+  } else {
+    cat("Result: Not statistically significant at 95% level\n")
+  }
+}
+```
+
+# Causal Forest Analysis
+
+Causal Forest allows us to estimate heterogeneous treatment effects and identify subgroups with different treatment responses.
+
+```{r causal-forest}
+# Run Causal Forest analysis
+forest_result <- run_causal_forest(
+  data = sample_data,
+  treatment = "Treatment",
+  outcome = "Outcome", 
+  confounders = confounders,
+  return_type = "all"
+)
+
+# Display results
+print(forest_result)
+summary(forest_result)
+```
+
+```{r forest-heterogeneity}
+# Analyze treatment effect heterogeneity
+if(is.list(forest_result)) {
+  # Variable importance
+  cat("Variable Importance for Treatment Effect Heterogeneity:\n")
+  if("variable_importance" %in% names(forest_result$model)) {
+    var_imp <- forest_result$model$variable_importance
+    print(var_imp[order(var_imp$Importance, decreasing = TRUE), ])
+  }
+  
+  # Subgroup analysis
+  cat("\nSubgroup Analysis:\n")
+  if("subgroup_analysis" %in% names(forest_result$model)) {
+    subgroups <- forest_result$model$subgroup_analysis
+    print(subgroups)
+  }
+}
+```
+
+# Event Study Difference-in-Differences
+
+For staggered treatment adoption, event study DiD analysis helps us understand the dynamic effects of treatment over time.
+
+```{r event-study-did}
+# Run Event Study DiD analysis
+did_result <- run_event_study_did(
+  data = sample_data,
+  outcome = "Outcome",
+  unit_id = "PersonId",
+  time_id = "TimePeriod",
+  treatment = "Treatment", 
+  return_type = "all"
+)
+
+# Display results
+print(did_result)
+summary(did_result)
+```
+
+```{r did-interpretation}
+# Interpret DiD results
+if(is.list(did_result)) {
+  cat("Event Study DiD Results:\n")
+  
+  # Pre-treatment trends test
+  if("pre_trends_test" %in% names(did_result$diagnostics)) {
+    pre_trends <- did_result$diagnostics$pre_trends_test
+    cat("Pre-treatment trends test p-value:", round(pre_trends$p_value, 4), "\n")
+    
+    if(pre_trends$p_value < 0.05) {
+      cat("Warning: Evidence against parallel trends assumption\n")
+    } else {
+      cat("Parallel trends assumption appears reasonable\n")
+    }
+  }
+  
+  # Dynamic effects
+  if("dynamic_effects" %in% names(did_result$model)) {
+    dynamic <- did_result$model$dynamic_effects
+    cat("\nDynamic Treatment Effects:\n")
+    
+    # Focus on post-treatment periods
+    post_treatment <- dynamic[dynamic$Event_Time >= 0, ]
+    if(nrow(post_treatment) > 0) {
+      print(post_treatment[, c("Event_Time", "Estimate", "Std_Error", "P_Value")])
+    }
+  }
+}
+```
+
+# Advanced Analysis: Combining Multiple Methods
+
+In practice, it's valuable to compare results across different causal inference methods to assess robustness.
+
+```{r method-comparison}
+# Compare estimates across methods
+cat("Treatment Effect Estimates Comparison:\n")
+cat("=====================================\n")
+
+methods_comparison <- data.frame(
+  Method = character(),
+  Estimate = numeric(),
+  Std_Error = numeric(),
+  CI_Lower = numeric(),
+  CI_Upper = numeric(),
+  stringsAsFactors = FALSE
+)
+
+# Add DML estimate
+if(exists("dml_result") && is.list(dml_result)) {
+  methods_comparison <- rbind(methods_comparison, data.frame(
+    Method = "Linear DML",
+    Estimate = dml_result$model$ate,
+    Std_Error = dml_result$model$se,
+    CI_Lower = dml_result$model$ci_lower,
+    CI_Upper = dml_result$model$ci_upper
+  ))
+}
+
+# Add Causal Forest estimate (average)
+if(exists("forest_result") && is.list(forest_result)) {
+  if("ate" %in% names(forest_result$model)) {
+    methods_comparison <- rbind(methods_comparison, data.frame(
+      Method = "Causal Forest",
+      Estimate = forest_result$model$ate,
+      Std_Error = forest_result$model$ate_se,
+      CI_Lower = forest_result$model$ate - 1.96 * forest_result$model$ate_se,
+      CI_Upper = forest_result$model$ate + 1.96 * forest_result$model$ate_se
+    ))
+  }
+}
+
+# Add DiD estimate (if available)
+if(exists("did_result") && is.list(did_result)) {
+  if("overall_ate" %in% names(did_result$model)) {
+    ate_info <- did_result$model$overall_ate
+    methods_comparison <- rbind(methods_comparison, data.frame(
+      Method = "Event Study DiD",
+      Estimate = ate_info$estimate,
+      Std_Error = ate_info$std_error,
+      CI_Lower = ate_info$ci_lower,
+      CI_Upper = ate_info$ci_upper
+    ))
+  }
+}
+
+# Display comparison
+if(nrow(methods_comparison) > 0) {
+  methods_comparison$Estimate <- round(methods_comparison$Estimate, 3)
+  methods_comparison$Std_Error <- round(methods_comparison$Std_Error, 3)
+  methods_comparison$CI_Lower <- round(methods_comparison$CI_Lower, 3)
+  methods_comparison$CI_Upper <- round(methods_comparison$CI_Upper, 3)
+  
+  print(methods_comparison)
+  
+  # Visual comparison
+  if(nrow(methods_comparison) >= 2) {
+    plot(1:nrow(methods_comparison), methods_comparison$Estimate,
+         pch = 16, ylim = range(c(methods_comparison$CI_Lower, methods_comparison$CI_Upper)),
+         xlab = "Method", ylab = "Treatment Effect Estimate",
+         main = "Comparison of Treatment Effect Estimates",
+         xaxt = "n")
+    axis(1, at = 1:nrow(methods_comparison), labels = methods_comparison$Method)
+    
+    # Add confidence intervals
+    arrows(1:nrow(methods_comparison), methods_comparison$CI_Lower,
+           1:nrow(methods_comparison), methods_comparison$CI_Upper,
+           length = 0.05, angle = 90, code = 3)
+    
+    # Add horizontal line at zero
+    abline(h = 0, lty = 2, col = "red")
+    grid()
+  }
+}
+```
+
+# Sensitivity Analysis and Robustness Checks
+
+## Alternative Specifications
+
+```{r sensitivity-analysis}
+# Test with different confounder sets
+confounders_minimal <- c("Age", "Gender", "Education")
+confounders_extended <- c(confounders, "Age_Squared", "Income_Log", 
+                         "Health_Employment_Interaction")
+
+cat("Sensitivity Analysis: Different Confounder Sets\n")
+cat("==============================================\n")
+
+# Minimal confounders
+dml_minimal <- run_linear_dml(
+  data = sample_data,
+  treatment = "Treatment",
+  outcome = "Outcome", 
+  confounders = confounders_minimal,
+  return_type = "model"
+)
+
+cat("Minimal confounders ATE:", round(dml_minimal$ate, 3), 
+    "(SE:", round(dml_minimal$se, 3), ")\n")
+
+# Extended confounders  
+dml_extended <- run_linear_dml(
+  data = sample_data,
+  treatment = "Treatment",
+  outcome = "Outcome",
+  confounders = confounders_extended,
+  return_type = "model"
+)
+
+cat("Extended confounders ATE:", round(dml_extended$ate, 3),
+    "(SE:", round(dml_extended$se, 3), ")\n")
+
+# Original specification
+cat("Original confounders ATE:", round(dml_result$model$ate, 3),
+    "(SE:", round(dml_result$model$se, 3), ")\n")
+```
+
+## Subgroup Analysis
+
+```{r subgroup-analysis}
+# Analyze effects by education level
+cat("\nSubgroup Analysis by Education Level:\n")
+cat("====================================\n")
+
+education_levels <- unique(sample_data$Education)
+subgroup_results <- data.frame(
+  Education = character(),
+  ATE = numeric(),
+  SE = numeric(),
+  N = integer(),
+  stringsAsFactors = FALSE
+)
+
+for(edu_level in education_levels) {
+  subset_data <- sample_data[sample_data$Education == edu_level, ]
+  
+  if(nrow(subset_data) > 50 && sum(subset_data$Treatment) > 5) {  # Minimum sample size
+    subgroup_dml <- run_linear_dml(
+      data = subset_data,
+      treatment = "Treatment",
+      outcome = "Outcome",
+      confounders = c("Age", "Gender", "Income", "HealthStatus", "Employed"),
+      return_type = "model"
+    )
+    
+    subgroup_results <- rbind(subgroup_results, data.frame(
+      Education = edu_level,
+      ATE = round(subgroup_dml$ate, 3),
+      SE = round(subgroup_dml$se, 3), 
+      N = nrow(subset_data)
+    ))
+  }
+}
+
+if(nrow(subgroup_results) > 0) {
+  print(subgroup_results)
+}
+```
+
+# Practical Recommendations and Best Practices
+
+## Model Validation Checklist
+
+```{r validation-checklist}
+cat("Model Validation Checklist:\n")
+cat("==========================\n")
+
+# 1. Balance assessment
+balance_issues <- sum(abs(balance_result$summary$SMD) > 0.1, na.rm = TRUE)
+cat("✓ Covariate balance check:", ifelse(balance_issues == 0, "PASS", "REVIEW"), 
+    "(", balance_issues, "variables with |SMD| > 0.1)\n")
+
+# 2. Sample size adequacy  
+treated_n <- sum(sample_data$Treatment)
+control_n <- sum(1 - sample_data$Treatment)
+cat("✓ Sample size adequacy:", 
+    ifelse(treated_n >= 30 && control_n >= 30, "PASS", "WARNING"),
+    "(Treated:", treated_n, ", Control:", control_n, ")\n")
+
+# 3. Missing data assessment
+missing_rate <- sum(is.na(sample_data)) / (nrow(sample_data) * ncol(sample_data))
+cat("✓ Missing data rate:", round(missing_rate * 100, 1), "%",
+    ifelse(missing_rate < 0.1, "(ACCEPTABLE)", "(REVIEW)"), "\n")
+
+# 4. Treatment variation over time
+treatment_variation <- var(aggregate(Treatment ~ TimePeriod, sample_data, mean)$Treatment)
+cat("✓ Treatment variation over time:", ifelse(treatment_variation > 0.001, "GOOD", "LOW"), "\n")
+
+# 5. Outcome distribution
+outcome_skewness <- abs(moments::skewness(sample_data$Outcome, na.rm = TRUE))
+cat("✓ Outcome distribution skewness:", round(outcome_skewness, 2),
+    ifelse(outcome_skewness < 2, "(ACCEPTABLE)", "(CONSIDER TRANSFORMATION)"), "\n")
+```
+
+## Interpretation Guidelines
+
+```{r interpretation-guide}
+cat("\nInterpretation Guidelines:\n")
+cat("=========================\n")
+cat("1. Effect Size Interpretation:\n")
+if(exists("dml_result") && is.list(dml_result)) {
+  ate <- dml_result$model$ate
+  outcome_sd <- sd(sample_data$Outcome, na.rm = TRUE)
+  effect_size_sd <- abs(ate) / outcome_sd
+  
+  cat("   - ATE in original units:", round(ate, 3), "\n")
+  cat("   - Effect size (in SDs):", round(effect_size_sd, 3), "\n")
+  cat("   - Magnitude:", ifelse(effect_size_sd < 0.2, "Small",
+                              ifelse(effect_size_sd < 0.5, "Medium", "Large")), "\n")
+}
+
+cat("\n2. Statistical Significance:\n")
+cat("   - Always report confidence intervals, not just p-values\n")
+cat("   - Consider practical significance alongside statistical significance\n")
+cat("   - Be cautious of multiple testing if conducting many subgroup analyses\n")
+
+cat("\n3. Assumptions and Limitations:\n") 
+cat("   - DML assumes no unmeasured confounding\n")
+cat("   - DiD assumes parallel trends (test this assumption)\n")
+cat("   - Causal Forest assumes unconfoundedness and overlap\n")
+cat("   - All methods assume SUTVA (no interference between units)\n")
+```
+
+# Conclusion
+
+This vignette has demonstrated the major functionality of the CIToolbox package:
+
+1. **Data Generation and Exploration**: Creating realistic panel data and understanding its structure
+2. **Balance Assessment**: Checking pre-treatment covariate balance
+3. **Linear DML**: Robust average treatment effect estimation 
+4. **Causal Forest**: Heterogeneous treatment effect analysis
+5. **Event Study DiD**: Dynamic treatment effects with staggered adoption
+6. **Method Comparison**: Assessing robustness across approaches
+7. **Sensitivity Analysis**: Testing different specifications
+8. **Best Practices**: Validation and interpretation guidelines
+
+## Next Steps
+
+- **Customize Analysis**: Adapt these methods to your specific research questions
+- **Additional Methods**: Explore other functions in the CIToolbox package  
+- **Robustness Checks**: Consider additional sensitivity analyses
+- **Domain Knowledge**: Incorporate subject matter expertise in model specification
+- **Reporting**: Follow best practices for transparent causal inference reporting
+
+## Additional Resources
+
+- Package documentation: `?citoolbox`
+- Function help: `?run_linear_dml`, `?run_causal_forest`, etc.
+- GitHub repository: https://github.com/martinctc/citoolbox
+- Issues and support: https://github.com/martinctc/citoolbox/issues
+
+---
+
+*This vignette was generated with CIToolbox version `r packageVersion("citoolbox")` on `r Sys.Date()`.*
